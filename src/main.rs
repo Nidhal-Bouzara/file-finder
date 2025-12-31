@@ -1,6 +1,6 @@
+use clap::Parser;
 use std::fs;
 use std::path::{Path, PathBuf};
-use clap::Parser;
 
 #[derive(Parser)]
 #[command(name = "file-finder")]
@@ -29,11 +29,10 @@ struct Cli {
     /// Target directory to move directories with large files
     #[arg(short = 't', long)]
     target_dir: Option<String>,
-}
 
-enum ScanMode {
-    NonRecursive,
-    Recursive,
+    /// Dry run mode: preview moves without actually moving files
+    #[arg(long)]
+    dry_run: bool,
 }
 
 enum FileType {
@@ -130,7 +129,11 @@ fn scan_for_large_files(
                                 }
                             }
                             Err(e) => {
-                                eprintln!("Warning: Could not get size for {}: {}", path.display(), e);
+                                eprintln!(
+                                    "Warning: Could not get size for {}: {}",
+                                    path.display(),
+                                    e
+                                );
                             }
                         }
                     }
@@ -151,20 +154,16 @@ fn move_directory(source: &Path, target_base: &Path) -> Result<PathBuf, std::io:
         fs::create_dir_all(target_base)?;
     }
 
-    let dir_name = source
-        .file_name()
-        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "Invalid directory name"))?;
+    let dir_name = source.file_name().ok_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, "Invalid directory name")
+    })?;
 
     let mut target = target_base.join(dir_name);
 
     // Handle name conflicts by adding a number suffix
     let mut counter = 1;
     while target.exists() {
-        let new_name = format!(
-            "{}_{}",
-            dir_name.to_string_lossy(),
-            counter
-        );
+        let new_name = format!("{}_{}", dir_name.to_string_lossy(), counter);
         target = target_base.join(new_name);
         counter += 1;
     }
@@ -225,7 +224,10 @@ fn main() {
     let dir_path = if cli.directory.starts_with("~/") {
         if let Some(home) = std::env::var_os("HOME") {
             let home_path = Path::new(&home);
-            home_path.join(&cli.directory[2..]).to_string_lossy().to_string()
+            home_path
+                .join(&cli.directory[2..])
+                .to_string_lossy()
+                .to_string()
         } else {
             cli.directory.clone()
         }
@@ -240,7 +242,10 @@ fn main() {
         match FileType::from_string(&cli.file_type) {
             Some(ft) => Some(ft),
             None => {
-                eprintln!("Invalid file type: '{}'. Valid types: text, binary, image, video", cli.file_type);
+                eprintln!(
+                    "Invalid file type: '{}'. Valid types: text, binary, image, video",
+                    cli.file_type
+                );
                 std::process::exit(1);
             }
         }
@@ -270,7 +275,10 @@ fn main() {
         let target_dir = if target_dir_str.starts_with("~/") {
             if let Some(home) = std::env::var_os("HOME") {
                 let home_path = Path::new(&home);
-                home_path.join(&target_dir_str[2..]).to_string_lossy().to_string()
+                home_path
+                    .join(&target_dir_str[2..])
+                    .to_string_lossy()
+                    .to_string()
             } else {
                 target_dir_str.clone()
             }
@@ -278,15 +286,29 @@ fn main() {
             target_dir_str.clone()
         };
 
-        println!("Move mode: Moving directories with files >= {} MB to {}", min_size_mb, target_dir);
+        if cli.dry_run {
+            println!(
+                "DRY RUN MODE: Previewing directories with files >= {} MB that would be moved to {}",
+                min_size_mb, target_dir
+            );
+        } else {
+            println!(
+                "Move mode: Moving directories with files >= {} MB to {}",
+                min_size_mb, target_dir
+            );
+        }
         println!();
 
-        match find_dirs_with_large_files(Path::new(&dir_path), &extensions, min_size_mb, cli.depth) {
+        match find_dirs_with_large_files(Path::new(&dir_path), &extensions, min_size_mb, cli.depth)
+        {
             Ok(dirs_with_large_files) => {
                 if dirs_with_large_files.is_empty() {
                     println!("No directories found with files >= {} MB", min_size_mb);
                 } else {
-                    println!("Found {} directory(ies) with large files:", dirs_with_large_files.len());
+                    println!(
+                        "Found {} directory(ies) with large files:",
+                        dirs_with_large_files.len()
+                    );
                     println!();
 
                     for (dir, large_files) in &dirs_with_large_files {
@@ -301,27 +323,48 @@ fn main() {
                         println!();
                     }
 
-                    println!("Moving directories to: {}", target_dir);
-                    println!();
+                    if cli.dry_run {
+                        println!("Would move the following directories to: {}", target_dir);
+                        println!();
 
-                    let mut moved_count = 0;
-                    let mut failed_count = 0;
+                        for (dir, _) in &dirs_with_large_files {
+                            let dir_name = dir.file_name().unwrap_or_default().to_string_lossy();
+                            let target_path = Path::new(&target_dir).join(dir_name.as_ref());
+                            println!("  {} -> {}", dir.display(), target_path.display());
+                        }
 
-                    for (dir, _) in &dirs_with_large_files {
-                        match move_directory(dir, Path::new(&target_dir)) {
-                            Ok(new_path) => {
-                                println!("✓ Moved: {} -> {}", dir.display(), new_path.display());
-                                moved_count += 1;
-                            }
-                            Err(e) => {
-                                eprintln!("✗ Failed to move {}: {}", dir.display(), e);
-                                failed_count += 1;
+                        println!();
+                        println!(
+                            "DRY RUN: {} directory(ies) would be moved (use without --dry-run to actually move)",
+                            dirs_with_large_files.len()
+                        );
+                    } else {
+                        println!("Moving directories to: {}", target_dir);
+                        println!();
+
+                        let mut moved_count = 0;
+                        let mut failed_count = 0;
+
+                        for (dir, _) in &dirs_with_large_files {
+                            match move_directory(dir, Path::new(&target_dir)) {
+                                Ok(new_path) => {
+                                    println!(
+                                        "✓ Moved: {} -> {}",
+                                        dir.display(),
+                                        new_path.display()
+                                    );
+                                    moved_count += 1;
+                                }
+                                Err(e) => {
+                                    eprintln!("✗ Failed to move {}: {}", dir.display(), e);
+                                    failed_count += 1;
+                                }
                             }
                         }
-                    }
 
-                    println!();
-                    println!("Summary: {} moved, {} failed", moved_count, failed_count);
+                        println!();
+                        println!("Summary: {} moved, {} failed", moved_count, failed_count);
+                    }
                 }
             }
             Err(e) => {
@@ -330,7 +373,9 @@ fn main() {
             }
         }
     } else if cli.min_size_mb.is_some() || cli.target_dir.is_some() {
-        eprintln!("Error: Both --min-size-mb and --target-dir must be specified together for move mode");
+        eprintln!(
+            "Error: Both --min-size-mb and --target-dir must be specified together for move mode"
+        );
         std::process::exit(1);
     } else {
         // Regular scan mode
