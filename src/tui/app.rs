@@ -2,6 +2,7 @@ use anyhow::Result;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{channel, Receiver};
 use crate::file_types::FileType;
 use crate::scanner;
 use crate::tui::file_tree::FileTree;
@@ -44,6 +45,8 @@ pub struct App {
 
     // Scan results
     pub scan_results: Option<Vec<PathBuf>>,
+    pub nodes_with_matching_descendants: HashSet<usize>,
+    pub descendant_scan_receiver: Option<Receiver<HashSet<usize>>>,
 
     // Move mode state
     pub target_directory: Option<PathBuf>,
@@ -81,6 +84,8 @@ impl App {
             file_extensions: Vec::new(),
             max_depth: 3,
             scan_results: None,
+            nodes_with_matching_descendants: HashSet::new(),
+            descendant_scan_receiver: None,
             target_directory: None,
             min_size_mb: Some(10.0), // Default 10 MB threshold
             dry_run: true, // Default to safe mode
@@ -234,7 +239,14 @@ impl App {
     }
 
     pub fn on_tick(&mut self) -> Result<()> {
-        // Placeholder for periodic updates (e.g., animations)
+        // Check for background descendant scan results
+        if let Some(ref receiver) = self.descendant_scan_receiver {
+            if let Ok(results) = receiver.try_recv() {
+                self.nodes_with_matching_descendants = results;
+                self.descendant_scan_receiver = None; // Computation complete
+                self.status_message = Some("Descendant scan complete".to_string());
+            }
+        }
         Ok(())
     }
 
@@ -321,11 +333,58 @@ impl App {
         )?;
 
         let count = results.len();
-        self.scan_results = Some(results);
+        self.scan_results = Some(results.clone());
         self.mode = AppMode::ScanResults;
-        self.status_message = Some(format!("Found {} matching file(s)", count));
+        self.status_message = Some(format!("Found {} matching file(s), computing descendants...", count));
+
+        // Clear previous descendant results
+        self.nodes_with_matching_descendants.clear();
+
+        // Spawn background thread to compute matching descendants
+        let (tx, rx) = channel();
+        self.descendant_scan_receiver = Some(rx);
+
+        // Clone data needed for background computation
+        let scan_results = results;
+        let nodes = self.file_tree.nodes.clone();
+
+        std::thread::spawn(move || {
+            let mut matching_nodes = HashSet::new();
+
+            // For each node, check if it or its descendants have matches
+            for (node_index, _node) in nodes.iter().enumerate() {
+                if Self::check_node_has_matching_descendants(node_index, &nodes, &scan_results) {
+                    matching_nodes.insert(node_index);
+                }
+            }
+
+            // Send results back to main thread
+            let _ = tx.send(matching_nodes);
+        });
 
         Ok(())
+    }
+
+    // Static helper method for background thread
+    fn check_node_has_matching_descendants(
+        node_index: usize,
+        nodes: &[crate::tui::file_tree::FileTreeNode],
+        scan_results: &[PathBuf],
+    ) -> bool {
+        // Check if this node itself is a match
+        let node = &nodes[node_index];
+        if scan_results.contains(&node.path) {
+            return true;
+        }
+
+        // Recursively check all children
+        for &child_index in &node.children_indices {
+            if Self::check_node_has_matching_descendants(child_index, nodes, scan_results) {
+                return true;
+            }
+        }
+
+        false
     }
 
     pub fn is_file_in_scan_results(&self, path: &PathBuf) -> bool {
@@ -333,6 +392,11 @@ impl App {
             .as_ref()
             .map(|results| results.contains(path))
             .unwrap_or(false)
+    }
+
+    pub fn has_matching_descendants(&self, node_index: usize) -> bool {
+        // Use cached results from background computation
+        self.nodes_with_matching_descendants.contains(&node_index)
     }
 
     pub fn get_title(&self) -> String {
@@ -567,6 +631,8 @@ impl App {
                     self.selected_items.clear();
                     self.scan_results = None;
                     self.large_file_dirs = None;
+                    self.nodes_with_matching_descendants.clear();
+                    self.descendant_scan_receiver = None;
 
                     // Load new file tree
                     match FileTree::load_from_path(&expanded_path, self.max_depth) {

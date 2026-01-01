@@ -99,6 +99,7 @@ fn render_file_tree(f: &mut Frame, area: Rect, app: &App) {
             let is_selected = idx == tree.current_selection;
             let is_item_selected = app.selected_items.contains(&node.path);
             let is_match = app.is_file_in_scan_results(&node.path);
+            let has_match_in_subtree = app.has_matching_descendants(node_index);
 
             // Build the line content
             let indent = "  ".repeat(node.depth);
@@ -122,10 +123,15 @@ fn render_file_tree(f: &mut Frame, area: Rect, app: &App) {
             let name = &node.name;
             let content = format!("{}{}{}{}", indent, icon, checkbox, name);
 
-            // Apply styling
+            // Apply styling with priority:
+            // 1. Selected (cursor on this item) - blue
+            // 2. Direct match - green
+            // 3. Directory with matches in subtree - green
+            // 4. Directory without matches - cyan
+            // 5. Regular file - default
             let style = if is_selected {
                 theme::style_selected()
-            } else if is_match {
+            } else if is_match || (node.is_directory && has_match_in_subtree) {
                 theme::style_file_match()
             } else if node.is_directory {
                 theme::style_directory()
