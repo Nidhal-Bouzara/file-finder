@@ -17,6 +17,7 @@ pub enum AppMode {
     InputFileType,
     InputBaseDir,
     InputTargetDir,
+    InputSizeThreshold,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -122,7 +123,7 @@ impl App {
                         self.mode = AppMode::Browse;
                         self.status_message = None;
                     }
-                    AppMode::InputFileType | AppMode::InputBaseDir | AppMode::InputTargetDir => {
+                    AppMode::InputFileType | AppMode::InputBaseDir | AppMode::InputTargetDir | AppMode::InputSizeThreshold => {
                         // Cancel input and return to previous mode
                         self.mode = self.previous_mode;
                         self.input_buffer.clear();
@@ -141,7 +142,7 @@ impl App {
             AppMode::Help => {}, // Help mode only responds to Esc (handled above)
             AppMode::MovePreview => self.handle_move_preview_keys(key)?,
             AppMode::MoveExecuting => {}, // Executing mode is non-interactive
-            AppMode::InputFileType | AppMode::InputBaseDir | AppMode::InputTargetDir => {
+            AppMode::InputFileType | AppMode::InputBaseDir | AppMode::InputTargetDir | AppMode::InputSizeThreshold => {
                 self.handle_input_keys(key)?;
             }
         }
@@ -213,6 +214,13 @@ impl App {
                 self.mode = AppMode::InputTargetDir;
                 self.input_buffer.clear();
                 self.status_message = Some("Enter target directory path:".to_string());
+            }
+            // 'z' to change size threshold
+            KeyCode::Char('z') => {
+                self.previous_mode = self.mode;
+                self.mode = AppMode::InputSizeThreshold;
+                self.input_buffer = self.min_size_mb.unwrap_or(10.0).to_string();
+                self.status_message = Some("Enter size threshold in MB:".to_string());
             }
             // 'a' to toggle select/deselect all visible items
             KeyCode::Char('a') => {
@@ -472,6 +480,13 @@ impl App {
                 self.input_buffer.clear();
                 self.status_message = Some("Enter target directory path:".to_string());
             }
+            // 'z' to change size threshold
+            KeyCode::Char('z') => {
+                self.previous_mode = AppMode::MovePreview;
+                self.mode = AppMode::InputSizeThreshold;
+                self.input_buffer = self.min_size_mb.unwrap_or(10.0).to_string();
+                self.status_message = Some("Enter size threshold in MB:".to_string());
+            }
             // '+' to increase size threshold
             KeyCode::Char('+') | KeyCode::Char('=') => {
                 if let Some(ref mut size) = self.min_size_mb {
@@ -661,6 +676,24 @@ impl App {
 
                 self.target_directory = Some(expanded_path.clone());
                 self.status_message = Some(format!("Target directory set to: {}", expanded_path.display()));
+            }
+            AppMode::InputSizeThreshold => {
+                // Parse size threshold
+                match input.parse::<f64>() {
+                    Ok(size) if size > 0.0 && size <= 10000.0 => {
+                        self.min_size_mb = Some(size);
+                        self.status_message = Some(format!("Size threshold set to: {:.1} MB", size));
+                    }
+                    Ok(size) if size <= 0.0 => {
+                        self.status_message = Some("Size must be greater than 0 MB".to_string());
+                    }
+                    Ok(_) => {
+                        self.status_message = Some("Size must be less than 10000 MB (10 GB)".to_string());
+                    }
+                    Err(_) => {
+                        self.status_message = Some("Invalid number. Please enter a valid size in MB.".to_string());
+                    }
+                }
             }
             _ => {}
         }

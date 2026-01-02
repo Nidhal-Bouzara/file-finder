@@ -25,7 +25,7 @@ pub fn render(f: &mut Frame, app: &App) {
         AppMode::Help => render_help_screen(f, chunks[1]),
         AppMode::MovePreview => render_move_preview(f, chunks[1], app),
         AppMode::MoveExecuting => render_move_executing(f, chunks[1], app),
-        AppMode::InputFileType | AppMode::InputBaseDir | AppMode::InputTargetDir => {
+        AppMode::InputFileType | AppMode::InputBaseDir | AppMode::InputTargetDir | AppMode::InputSizeThreshold => {
             render_input_dialog(f, chunks[1], app)
         }
     }
@@ -387,9 +387,11 @@ fn render_move_preview(f: &mut Frame, area: Rect, app: &App) {
     )));
     preview_lines.push(Line::from(""));
     preview_lines.push(Line::from("  d     - Toggle dry-run mode"));
-    preview_lines.push(Line::from("  +/-   - Adjust size threshold"));
+    preview_lines.push(Line::from("  z     - Set size threshold precisely"));
+    preview_lines.push(Line::from("  +/-   - Quick adjust (±5 MB)"));
+    preview_lines.push(Line::from("  t     - Change target directory"));
     preview_lines.push(Line::from("  r     - Refresh/re-scan"));
-    preview_lines.push(Line::from("  x     - Execute moves (Phase 6)"));
+    preview_lines.push(Line::from("  x     - Execute moves"));
     preview_lines.push(Line::from("  Esc   - Return to browse mode"));
 
     let preview_widget = Paragraph::new(preview_lines)
@@ -412,6 +414,7 @@ fn render_input_dialog(f: &mut Frame, area: Rect, app: &App) {
         AppMode::InputFileType => "Select File Type",
         AppMode::InputBaseDir => "Set Base Directory",
         AppMode::InputTargetDir => "Set Target Directory",
+        AppMode::InputSizeThreshold => "Set Size Threshold",
         _ => "Input",
     };
 
@@ -497,6 +500,43 @@ fn render_input_dialog(f: &mut Frame, area: Rect, app: &App) {
                     )));
                 }
             }
+        }
+        AppMode::InputSizeThreshold => {
+            lines.push(Line::from("Set the minimum file size threshold:"));
+            lines.push(Line::from("(Files larger than this will be found by move scan)"));
+            lines.push(Line::from(""));
+
+            // Show current value
+            if let Some(current) = app.min_size_mb {
+                lines.push(Line::from(vec![
+                    Span::styled("Current: ", theme::style_file_ignored()),
+                    Span::styled(format!("{:.1} MB", current), theme::style_directory()),
+                ]));
+            }
+
+            lines.push(Line::from(""));
+            lines.push(Line::from(vec![
+                Span::styled("New value (MB): ", theme::style_default()),
+                Span::styled(&app.input_buffer, theme::style_file_match()),
+                Span::styled("_", theme::style_file_match()), // Cursor
+            ]));
+            lines.push(Line::from(""));
+
+            // Helpful presets
+            lines.push(Line::from(Span::styled(
+                "Quick presets:",
+                theme::style_file_ignored(),
+            )));
+            lines.push(Line::from("  1 MB   - Small files"));
+            lines.push(Line::from("  10 MB  - Medium files (default)"));
+            lines.push(Line::from("  50 MB  - Large files"));
+            lines.push(Line::from("  100 MB - Very large files"));
+            lines.push(Line::from("  500 MB - Huge files"));
+            lines.push(Line::from(""));
+            lines.push(Line::from(Span::styled(
+                "Valid range: 0.1 MB to 10000 MB (10 GB)",
+                theme::style_file_ignored(),
+            )));
         }
         _ => {}
     }
@@ -641,6 +681,8 @@ fn render_help_screen(f: &mut Frame, area: Rect) {
         Line::from(Span::styled("Configuration:", theme::style_directory())),
         Line::from("  f            - Change file type filter"),
         Line::from("                 (Image, Video, Text, Binary)"),
+        Line::from("  z            - Set size threshold (MB)"),
+        Line::from("                 (Minimum file size for moves)"),
         Line::from("  b            - Change base directory"),
         Line::from("  t            - Set target directory for moves"),
         Line::from(""),
@@ -649,7 +691,8 @@ fn render_help_screen(f: &mut Frame, area: Rect) {
         Line::from("                 (Shows directories with large files)"),
         Line::from("  In Preview:"),
         Line::from("    d          - Toggle dry-run mode"),
-        Line::from("    +/-        - Adjust size threshold"),
+        Line::from("    z          - Set size threshold precisely"),
+        Line::from("    +/-        - Quick adjust size (±5 MB)"),
         Line::from("    x          - Execute moves (if dry-run OFF)"),
         Line::from(""),
         Line::from(Span::styled(
@@ -728,16 +771,16 @@ fn render_status_bar(f: &mut Frame, area: Rect, app: &App) {
 fn render_help_bar(f: &mut Frame, area: Rect, app: &App) {
     let help_text = match app.mode {
         AppMode::Browse | AppMode::ScanResults => {
-            "↑↓: Navigate | Space: Select | s: Scan | f: Filter | b: Base Dir | t: Target | m: Move | q: Quit"
+            "↑↓: Navigate | s: Scan | f: Filter | z: Size | b: Base | t: Target | m: Move | q: Quit"
         }
         AppMode::Help => "Esc: Close Help",
         AppMode::MovePreview => {
-            "d: Dry-Run | +/-: Size | t: Target | r: Refresh | x: Execute | Esc: Back | q: Quit"
+            "d: Dry-Run | z: Size | t: Target | r: Refresh | x: Execute | Esc: Back | q: Quit"
         }
         AppMode::MoveExecuting => {
             "Esc: Back to Browse | q: Quit"
         }
-        AppMode::InputFileType | AppMode::InputBaseDir | AppMode::InputTargetDir => {
+        AppMode::InputFileType | AppMode::InputBaseDir | AppMode::InputTargetDir | AppMode::InputSizeThreshold => {
             "Type your input | Enter: Confirm | Esc: Cancel"
         }
     };
